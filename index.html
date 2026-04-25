@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>沐上行查CD（安全版）</title>
+
+<style>
+body {font-family:"Microsoft YaHei";background:#f0f2f5;margin:0;}
+.container {max-width:900px;margin:auto;padding:20px;}
+
+.card {
+    background:white;
+    padding:10px;
+    margin-top:10px;
+    border-radius:8px;
+    box-shadow:0 2px 6px rgba(0,0,0,0.1);
+}
+
+.row {display:flex;justify-content:space-between;align-items:center;}
+
+.cd {color:red;}
+.warn {color:orange;}
+.ok {color:green;}
+
+input {padding:6px;margin:3px;}
+button {padding:5px 8px;border:none;border-radius:5px;cursor:pointer;}
+
+.addBtn {background:#4CAF50;color:white;}
+.delBtn {background:#f44336;color:white;}
+.editBtn {background:#2196F3;color:white;}
+.backBtn {background:#999;color:white;}
+.secBtn {background:#673ab7;color:white;}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h2>沐上行查CD（安全版）</h2>
+
+<button class="secBtn" onclick="exportData()">备份数据</button>
+<input type="file" onchange="importData(event)">
+
+<hr>
+
+<input id="globalSearch" placeholder="全账号查酒店">
+<button onclick="globalCheck()">查询</button>
+<div id="globalResult"></div>
+
+<hr>
+
+<div id="accountPage">
+    <input id="newAccount" placeholder="账号名">
+    <button onclick="addAccount()" class="addBtn">添加</button>
+    <div id="accountList"></div>
+</div>
+
+<div id="detailPage" style="display:none;">
+    <button onclick="back()" class="backBtn">返回</button>
+    <h3 id="accountTitle"></h3>
+
+    <input id="hotel" placeholder="酒店名">
+    <input id="orderDate" type="date">
+    <input id="commentDate" type="date">
+    <input id="note" placeholder="备注">
+    <button onclick="addRecord()" class="addBtn">添加</button>
+
+    <div id="recordList"></div>
+</div>
+
+</div>
+
+<script>
+const APP_PASSWORD = "Mushangxing513";
+
+(function checkLogin(){
+    let input = prompt("请输入访问密码");
+    if(input !== APP_PASSWORD){
+        document.body.innerHTML = "<h2 style='text-align:center;margin-top:100px;color:red;'>访问被拒绝</h2>";
+        throw new Error("密码错误");
+    }
+})();
+
+let data = JSON.parse(localStorage.getItem("cdData") || "{}");
+let currentAccount = null;
+let editingIndex = null;
+
+function save(){
+    localStorage.setItem("cdData", JSON.stringify(data));
+}
+
+/* 备份 */
+function exportData(){
+    let blob = new Blob([JSON.stringify(data)], {type:"application/json"});
+    let a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "CD备份.json";
+    a.click();
+}
+
+function importData(e){
+    let file = e.target.files[0];
+    if(!file) return;
+
+    let reader = new FileReader();
+    reader.onload = function(){
+        try{
+            data = JSON.parse(reader.result);
+            save();
+            renderAccounts();
+            alert("导入成功");
+        }catch{
+            alert("文件错误");
+        }
+    };
+    reader.readAsText(file);
+}
+
+/* CD计算 */
+function getCD(commentDate){
+    if(!commentDate) return {text:"未评论",class:"ok",day:0};
+
+    let diff = (new Date() - new Date(commentDate)) / (1000*60*60*24);
+    let left = Math.ceil(30 - diff);
+
+    if(left <= 0) return {text:"可用",class:"ok",day:0};
+    if(left <= 5) return {text:left+"天",class:"warn",day:left};
+    return {text:left+"天",class:"cd",day:left};
+}
+
+/* 账号 */
+function addAccount(){
+    let input = document.getElementById("newAccount");
+    let name = input.value.trim();
+    if(!name) return alert("请输入账号名");
+
+    if(!data[name]) data[name] = [];
+    input.value = "";
+    save();
+    renderAccounts();
+}
+
+function deleteAccount(name){
+    if(!confirm("确认删除账号："+name+"？")) return;
+
+    delete data[name];
+    save();
+
+    if(currentAccount === name){
+        back();
+    }
+
+    renderAccounts();
+}
+
+function renderAccounts(){
+    let list = document.getElementById("accountList");
+    list.innerHTML = "";
+
+    for(let n in data){
+        list.innerHTML += `
+        <div class="card row">
+            <span>${n}</span>
+            <div>
+                <button onclick="enter('${n}')">进入</button>
+                <button class="delBtn" onclick="deleteAccount('${n}')">删除</button>
+            </div>
+        </div>`;
+    }
+}
+
+function enter(n){
+    currentAccount = n;
+    document.getElementById("accountPage").style.display = "none";
+    document.getElementById("detailPage").style.display = "block";
+    document.getElementById("accountTitle").innerText = n;
+    renderRecords();
+}
+
+function back(){
+    currentAccount = null;
+    document.getElementById("accountPage").style.display = "block";
+    document.getElementById("detailPage").style.display = "none";
+}
+
+/* 记录 */
+function addRecord(){
+    let hotel = document.getElementById("hotel").value.trim();
+    let orderDate = document.getElementById("orderDate").value;
+    let commentDate = document.getElementById("commentDate").value;
+    let note = document.getElementById("note").value;
+
+    if(!hotel || !orderDate){
+        alert("请填写酒店名和下单日期");
+        return;
+    }
+
+    data[currentAccount].push({hotel,orderDate,commentDate,note});
+    save();
+    renderRecords();
+}
+
+function renderRecords(){
+    let list = document.getElementById("recordList");
+    list.innerHTML = "";
+
+    data[currentAccount].forEach((r,i)=>{
+        let cd = getCD(r.commentDate);
+
+        if(editingIndex === i){
+            list.innerHTML += `
+            <div class="card">
+                <input id="e_hotel" value="${r.hotel}">
+                <input id="e_order" type="date" value="${r.orderDate}">
+                <input id="e_comment" type="date" value="${r.commentDate || ""}">
+                <input id="e_note" value="${r.note || ""}">
+                <button onclick="saveEdit(${i})">保存</button>
+                <button onclick="cancelEdit()">取消</button>
+            </div>`;
+        }else{
+            list.innerHTML += `
+            <div class="card row">
+                <div>
+                    <b>${r.hotel}</b> ｜ 下单:${r.orderDate} ｜ 评论:${r.commentDate || "-"} ｜ 
+                    <span class="${cd.class}">${cd.text}</span>
+                </div>
+                <div>
+                    <button class="editBtn" onclick="startEdit(${i})">编辑</button>
+                    <button class="delBtn" onclick="del(${i})">删</button>
+                </div>
+            </div>`;
+        }
+    });
+}
+
+function startEdit(i){
+    editingIndex = i;
+    renderRecords();
+}
+
+function cancelEdit(){
+    editingIndex = null;
+    renderRecords();
+}
+
+function saveEdit(i){
+    let h = document.getElementById("e_hotel").value.trim();
+    let o = document.getElementById("e_order").value;
+    let c = document.getElementById("e_comment").value;
+    let n = document.getElementById("e_note").value;
+
+    if(!h || !o){
+        alert("必填项不能为空");
+        return;
+    }
+
+    data[currentAccount][i] = {hotel:h,orderDate:o,commentDate:c,note:n};
+    editingIndex = null;
+    save();
+    renderRecords();
+}
+
+function del(i){
+    if(!confirm("确认删除？")) return;
+    data[currentAccount].splice(i,1);
+    save();
+    renderRecords();
+}
+
+/* 全局查 */
+function globalCheck(){
+    let name = document.getElementById("globalSearch").value.trim();
+    if(!name) return;
+
+    let usable = [];
+    let cding = [];
+
+    for(let acc in data){
+        let found = data[acc].filter(r => r.hotel.includes(name));
+
+        if(found.length === 0){
+            usable.push(acc);
+            continue;
+        }
+
+        let latest = found.sort((a,b)=>new Date(b.commentDate||0)-new Date(a.commentDate||0))[0];
+        let cd = getCD(latest.commentDate);
+
+        if(cd.day <= 0) usable.push(acc);
+        else cding.push(acc + "(" + cd.text + ")");
+    }
+
+    document.getElementById("globalResult").innerHTML = `
+        <div class="card"><span class="ok">可用：${usable.join("｜")}</span></div>
+        <div class="card"><span class="cd">CD中：${cding.join("｜")}</span></div>
+    `;
+}
+
+renderAccounts();
+</script>
+
+</body>
+</html>
